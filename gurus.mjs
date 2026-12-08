@@ -73,7 +73,10 @@ async function holdingsOf(cik, f) {
   const name = xmls.find((n) => /info/i.test(n)) || xmls[0];
   if (!name) return [];
   const xml = await (await get(`${dir}/${name}`)).text();
-  return parseInfoTable(xml, f.filed >= '2023-01-03');
+  const rows = parseInfoTable(xml, f.filed >= '2023-01-03');
+  // 13F는 1억 달러 이상만 내는 공시 — 합이 그보다 작으면 2023년 뒤에도 천 달러 단위로 적은 것(드러켄밀러)
+  if (rows.reduce((s, r) => s + r.value, 0) < 1e8) for (const r of rows) r.value *= 1000;
+  return rows;
 }
 
 // ---------- 2. CUSIP → 티커 (OpenFIGI, 결과는 figi-cache.json에 기억) ----------
