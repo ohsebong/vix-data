@@ -27,19 +27,22 @@ async function pool(items, n, fn) {
 }
 
 /* ───────── 1. 종목 목록 ───────── */
+const ETFS = []; // [코드, 이름] — 배당 달력 검색용
 async function universe() {
   const all = [];
+  ETFS.length = 0;
   for (const mkt of ['KOSPI', 'KOSDAQ']) {
     for (let page = 1; page < 60; page++) {
       const j = await get(`https://m.stock.naver.com/api/stocks/marketValue/${mkt}?page=${page}&pageSize=100`);
       for (const s of j.stocks || []) {
         const cap = num(s.marketValue); // 억 원
+        if (s.stockEndType === 'etf' && mkt === 'KOSPI') { ETFS.push([s.itemCode, s.stockName]); continue; }
         if (s.stockEndType !== 'stock' || !/0$/.test(s.itemCode) || /스팩|SPAC|리츠/.test(s.stockName)) continue; // 보통주만
         if (s.tradeStopType && s.tradeStopType.name !== 'TRADING') continue;
         if (cap === null || cap < MIN_CAP) continue;
         all.push({ code: s.itemCode, name: s.stockName, mkt: mkt === 'KOSPI' ? 'P' : 'Q', price: num(s.closePrice), cap });
       }
-      if (!j.stocks || j.stocks.length < 100 || num(j.stocks[j.stocks.length - 1].marketValue) < MIN_CAP) break;
+      if (!j.stocks || j.stocks.length < 100 || (mkt === 'KOSDAQ' && num(j.stocks[j.stocks.length - 1].marketValue) < MIN_CAP)) break;
       await sleep(120);
     }
   }
@@ -213,7 +216,21 @@ async function buildAA() {
   return out;
 }
 
-/* ───────── 5. 전체 ───────── */
+/* ───────── 5. 코스피·코스닥 지수 (시장 온도·모의 투자 기준) ───────── */
+async function indexInfo(sym) {
+  const t = await get(`https://fchart.stock.naver.com/sise.nhn?symbol=${sym}&timeframe=day&count=300&requestType=0`, 'text');
+  const px = [...t.matchAll(/data="(\d{8})\|[^|]*\|[^|]*\|[^|]*\|([\d.]+)\|/g)].map((m) => [`${m[1].slice(0, 4)}-${m[1].slice(4, 6)}-${m[1].slice(6)}`, Number(m[2])]);
+  const c = px.map((p) => p[1]), L = c.length - 1;
+  if (L < 200) return null;
+  const ma200 = c.slice(-200).reduce((a, b) => a + b, 0) / 200;
+  return {
+    date: px[L][0], close: r2(c[L]), ma200: r2(ma200), x200: r2((c[L] / ma200 - 1) * 100),
+    m12: L >= 252 ? r1((c[L] / c[L - 252] - 1) * 100) : null, dd52: r1((c[L] / Math.max(...c.slice(-252)) - 1) * 100),
+    chart: px.filter((_, i) => (L - i) % 5 === 0).map(([d, v]) => [d, r2(v)]),
+  };
+}
+
+/* ───────── 6. 전체 ───────── */
 async function fetchAndBuild(source, onProgress) {
   const list = await universe();
   let done = 0;
@@ -221,13 +238,15 @@ async function fetchAndBuild(source, onProgress) {
   const strategies = STRATEGIES.map((st) => ({ key: st.key, label: st.label, who: st.who, desc: st.desc, factors: st.factors.map(([f]) => f), small: !!st.small, picks: rankStrategy(stocks, st) }));
   let aa = null;
   try { aa = await buildAA(); } catch { /* 자산배분 자료 실패해도 종목 쪽은 저장 */ }
+  const idx = {};
+  for (const sym of ['KOSPI', 'KOSDAQ']) { try { idx[sym] = await indexInfo(sym); } catch { idx[sym] = null; } }
   const round = (f, v) => (typeof v === 'number' ? (['price', 'cap', 'fscore'].includes(f) ? Math.round(v) : f === 'pbr' ? r2(v) : r1(v)) : v ?? null);
   return {
     format: 'ff-quant', v: 1, builtAt: new Date().toISOString(), source,
     asOf: new Date(Date.now() + 9 * 3600 * 1000).toISOString().slice(0, 10),
     fields: FIELDS, minValue20: MIN_VALUE20, minCap: MIN_CAP, count: stocks.length,
     rows: stocks.map((s) => FIELDS.map((f) => round(f, s[f]))),
-    strategies, aa,
+    strategies, aa, idx, etfs: ETFS.slice(),
   };
 }
 
