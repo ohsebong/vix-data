@@ -13,11 +13,11 @@ const TOP = Math.max(...NS);
 const YEARS = 11; // 최근 11년치 공시
 const GURUS = [
   { key: 'buffett', cik: 1067983, name: '워런 버핏', firm: 'Berkshire Hathaway', style: '좋은 기업을 적정 가격에 사서 오래 보유 (가치·장기)' },
-  { key: 'ackman', cik: [1336528, 2026053], name: '빌 애크먼', firm: 'Pershing Square', style: '소수 우량 기업에 크게 집중 + 경영 개선 요구 (집중·행동주의)' },
-  { key: 'tepper', cik: 1656456, name: '데이비드 테퍼', firm: 'Appaloosa', style: '위기 때 과감히 사는 역발상 + 시장 흐름 (역발상·매크로)' },
-  { key: 'druck', cik: 1536411, name: '드러켄밀러', firm: 'Duquesne Family Office', style: '큰 흐름(금리·유동성)을 보고 주도주로 빠르게 갈아탐 (매크로·성장)' },
+  { key: 'ackman', cik: [1336528, 2026053], name: '빌 애크먼', firm: 'Pershing Square', style: '소수 우량주에 집중 + 경영 개선 요구 (행동주의)' },
+  { key: 'tepper', cik: 1656456, name: '데이비드 테퍼', firm: 'Appaloosa', style: '위기 때 과감히 사는 역발상 (역발상·매크로)' },
+  { key: 'druck', cik: 1536411, name: '드러켄밀러', firm: 'Duquesne Family Office', style: '금리·유동성 흐름 따라 주도주로 갈아탐 (매크로)' },
   // 13F 대신 하원 신고서: 연간 재산 신고(12월 말 보유, 금액 범위) + 주식 거래 신고(거래 뒤 45일 안) → 신고가 나올 때마다 보유 추정
-  { key: 'pelosi', house: true, name: '낸시 펠로시', firm: '미 하원의원 · 남편 폴 펠로시 계좌', style: '빅테크·성장주 중심, 콜옵션으로 크게 베팅 (성장·집중)' },
+  { key: 'pelosi', house: true, name: '낸시 펠로시', firm: '미 하원의원 · 남편 폴 펠로시 계좌', style: '빅테크 중심, 콜옵션으로 크게 베팅 (성장·집중)' },
 ];
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
