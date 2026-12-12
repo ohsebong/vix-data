@@ -249,15 +249,47 @@ const gurus = all.map(({ g, periods, house }) => {
 // 여러 대가가 함께 가진 종목 (최신 공시 상위 20)
 const cons = new Map();
 for (const g of gurus) for (const h of g.holdings) if (h.ticker) {
-  const c = cons.get(h.ticker) || { ticker: h.ticker, name: h.name, who: [], weightSum: 0, newBy: [] };
-  c.who.push(g.key); c.weightSum += h.weight; if (h.change === 'new') c.newBy.push(g.key);
+  const c = cons.get(h.ticker) || { ticker: h.ticker, name: h.name, who: [], ws: {}, weightSum: 0, newBy: [] };
+  c.who.push(g.key); c.ws[g.key] = h.weight; c.weightSum += h.weight; if (h.change === 'new') c.newBy.push(g.key);
   cons.set(h.ticker, c);
 }
 const consensus = [...cons.values()].filter((c) => c.who.length >= 2).sort((a, b) => b.who.length - a.who.length || b.weightSum - a.weightSum)
   .map((c) => ({ ...c, weightSum: Math.round(c.weightSum * 10) / 10 }));
+
+// 대가 믹스: 대가를 2명 이상 골라, 누가 새 공시를 낼 때마다 그 시점 고른 대가들의 최신 공시 상위 20종목을 모아
+// (함께 가진 사람 수 → 실제 투자 비중 합) 순으로 상위 n개를 사서 다음 공시 때 갈아탐. 26가지 조합 모두 미리 계산
+const poolAt = (xs, date) => {
+  const m = new Map();
+  for (const x of xs) {
+    const p = x.periods.filter((q) => q.filed <= date).at(-1);
+    for (const h of p.all.slice(0, 20)) if (h.ticker) {
+      const c = m.get(h.ticker) || { ticker: h.ticker, who: 0, value: 0 };
+      c.who += 1; c.value += (h.value / p.total) * 100; m.set(h.ticker, c);
+    }
+  }
+  return [...m.values()].sort((a, b) => b.who - a.who || b.value - a.value);
+};
+const mixes = {};
+for (let mask = 1; mask < 1 << all.length; mask++) {
+  const xs = all.filter((_, i) => mask & (1 << i));
+  if (xs.length < 2) continue;
+  const begin = xs.map((x) => x.periods[0]?.filed || '9999').sort().at(-1); // 고른 대가 모두 공시가 있는 날부터
+  const dates = [...new Set(xs.flatMap((x) => x.periods.map((p) => p.filed)))].filter((d) => d >= begin).sort();
+  const periods = dates.map((filed) => ({ filed, top: poolAt(xs, filed) }));
+  const mx = { perf: {}, nav: {} };
+  for (const n of NS) for (const eq of [true, false]) {
+    const k = `${n}${eq ? 'e' : 'w'}`;
+    const nav = follow(periods, prices, weeks, n, eq);
+    mx.perf[k] = stats(nav); mx.nav[k] = monthly(nav);
+  }
+  const sn = bench(spy, weeks, begin);
+  mx.spy = stats(sn); mx.spyNav = monthly(sn);
+  mixes[xs.map((x) => x.g.key).join('+')] = mx;
+}
+
 const newBuys = gurus.flatMap((g) => g.holdings.filter((h) => h.change === 'new' && h.weight >= 1).map((h) => ({ who: g.key, ticker: h.ticker, name: h.name, weight: h.weight }))).sort((a, b) => b.weight - a.weight);
 
-const out = { format: 'ff-gurus', v: 2, builtAt: new Date().toISOString(), newest, ns: NS, gurus, consensus, newBuys };
+const out = { format: 'ff-gurus', v: 2, builtAt: new Date().toISOString(), newest, ns: NS, gurus, consensus, mixes, newBuys };
 fs.writeFileSync(OUT, JSON.stringify(out) + '\n');
 
 // 새 공시가 들어온 대가가 있으면 휴대폰 알림 (NTFY_TOPIC이 있을 때만, 지난 계산본과 비교)
@@ -271,4 +303,4 @@ if (topic && prev?.gurus) {
     try { await fetch('https://ntfy.sh/', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ topic, title: `투자 대가 새 공시 ${fresh.length}건`, message: body, priority: 3 }) }); console.log('ntfy 보냄'); } catch (e) { console.log(`ntfy 실패: ${e.message}`); }
   }
 }
-console.log(`GURUS_RESULT built gurus=${gurus.length} latest=${gurus.map((g) => g.period).sort().at(-1)} ${gurus.map((g) => `${g.key}5y=${g.perf['10w']?.y5}`).join(' ')} spy5y=${gurus[0].spy?.y5}`);
+console.log(`GURUS_RESULT built gurus=${gurus.length} latest=${gurus.map((g) => g.period).sort().at(-1)} ${gurus.map((g) => `${g.key}5y=${g.perf['10w']?.y5}`).join(' ')} spy5y=${gurus[0].spy?.y5} mixAll5y=${mixes[all.map((x) => x.g.key).join('+')]?.perf['10e']?.y5}`);
