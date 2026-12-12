@@ -103,11 +103,13 @@ async function mapCusips(cusips) {
 }
 
 // ---------- 3. 주간 주가 (배당 반영) ----------
+const NAMES = new Map(); // 티커 → Yahoo 회사 이름 (하원 신고서는 이름 칸에 설명 글이 섞여 나옴)
 async function weekly(ticker) {
   try {
     const r = await get(`https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(ticker)}?range=${YEARS + 1}y&interval=1wk&events=div,split`, { headers: { 'User-Agent': 'Mozilla/5.0' } }, 2);
     const res = (await r.json()).chart.result?.[0];
     if (!res?.timestamp) return null;
+    const nm = res.meta?.longName || res.meta?.shortName; if (nm) NAMES.set(ticker, nm);
     const adj = res.indicators.adjclose?.[0]?.adjclose || res.indicators.quote[0].close;
     const m = new Map();
     res.timestamp.forEach((t, i) => { if (adj[i] > 0) m.set(iso(t), adj[i]); });
@@ -202,12 +204,19 @@ for (const x of all) {
 const figi = await mapCusips(all.filter((x) => !x.house).flatMap((x) => x.periods.flatMap((p) => p.all.slice(0, 25).map((h) => h.cusip))));
 for (const x of all) if (!x.house) for (const p of x.periods) for (const h of p.all) h.ticker = figi[h.cusip] || null;
 
-const tickers = [...new Set(all.flatMap((x) => x.periods.flatMap((p) => p.top.map((h) => h.ticker)).filter(Boolean)))];
+const tickers = [...new Set([
+  ...all.flatMap((x) => x.periods.flatMap((p) => p.top.map((h) => h.ticker)).filter(Boolean)),
+  ...all.flatMap((x) => (x.house ? [...x.periods.at(-1).all.slice(0, 20).map((h) => h.ticker), ...x.house.recent.map((t) => t.ticker)] : [])),
+])];
 const prices = new Map();
 const spy = await weekly('SPY');
 const weeks = [...spy.keys()].sort();
 for (const t of tickers) { const s = await weekly(t); if (s) prices.set(t, s); await sleep(250); }
 console.log(`주가: ${prices.size}/${tickers.length}종목`);
+for (const x of all) if (x.house) {
+  for (const p of x.periods) for (const h of p.all) h.name = NAMES.get(h.ticker) || h.name;
+  for (const t of x.house.recent) t.name = NAMES.get(t.ticker) || t.name;
+}
 
 const gurus = all.map(({ g, periods, house }) => {
   const last = periods.at(-1), before = periods.at(-2);
