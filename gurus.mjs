@@ -1,20 +1,23 @@
-// 미국 투자 대가 5명의 13F(분기 보유 종목 공시) → 최신 포트폴리오·변화·'따라 했다면' 수익률 → gurus.json
+// 미국 투자 대가들의 13F(분기 보유 종목 공시)·낸시 펠로시의 하원 재산·거래 신고 → 최신 포트폴리오·변화·'따라 했다면' 수익률 → gurus.json
 //   node gurus.mjs          새 공시가 있거나 7일 넘게 지났으면 다시 계산
 //   node gurus.mjs --force  무조건 다시 계산
-// 자료: SEC EDGAR(13F), OpenFIGI(CUSIP→티커), Yahoo Finance(배당 반영 주가). 모두 무료·키 없음
+// 자료: SEC EDGAR(13F), 미 하원 신고서(house.mjs), OpenFIGI(CUSIP→티커), Yahoo Finance(배당 반영 주가). 모두 무료·키 없음
 import fs from 'node:fs';
+import { housePeriods } from './house.mjs';
 
 const OUT = new URL('./gurus.json', import.meta.url);
 const FIGI_CACHE = new URL('./figi-cache.json', import.meta.url);
 const UA = 'family-finance-app/1.0 (personal research tool)';
-const TOP = 10; // 따라 하기는 비중 상위 10종목
+const NS = [5, 10, 12]; // 따라 하기: 비중 상위 5·10·12종목 × 균등 분할(e)·공시 비중대로(w)
+const TOP = Math.max(...NS);
 const YEARS = 11; // 최근 11년치 공시
 const GURUS = [
   { key: 'buffett', cik: 1067983, name: '워런 버핏', firm: 'Berkshire Hathaway', style: '좋은 기업을 적정 가격에 사서 오래 보유 (가치·장기)' },
   { key: 'ackman', cik: [1336528, 2026053], name: '빌 애크먼', firm: 'Pershing Square', style: '소수 우량 기업에 크게 집중 + 경영 개선 요구 (집중·행동주의)' },
   { key: 'tepper', cik: 1656456, name: '데이비드 테퍼', firm: 'Appaloosa', style: '위기 때 과감히 사는 역발상 + 시장 흐름 (역발상·매크로)' },
-  { key: 'druck', cik: 1536411, name: '스탠리 드러켄밀러', firm: 'Duquesne Family Office', style: '큰 흐름(금리·유동성)을 보고 주도주로 빠르게 갈아탐 (매크로·성장)' },
-  { key: 'lilu', cik: 1709323, name: '리 루', firm: 'Himalaya Capital', style: '버핏·멍거식 가치투자, 아주 적은 종목 장기 보유 (가치·집중)' },
+  { key: 'druck', cik: 1536411, name: '드러켄밀러', firm: 'Duquesne Family Office', style: '큰 흐름(금리·유동성)을 보고 주도주로 빠르게 갈아탐 (매크로·성장)' },
+  // 13F 대신 하원 신고서: 연간 재산 신고(12월 말 보유, 금액 범위) + 주식 거래 신고(거래 뒤 45일 안) → 신고가 나올 때마다 보유 추정
+  { key: 'pelosi', house: true, name: '낸시 펠로시', firm: '미 하원의원 · 남편 폴 펠로시 계좌', style: '빅테크·성장주 중심, 콜옵션으로 크게 베팅 (성장·집중)' },
 ];
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -121,20 +124,22 @@ function priceAt(series, dates, d) {
 
 // ---------- 4. 따라 하기 계산 ----------
 // 공시가 나온 날(분기 끝 + 약 45일) 상위 10종목을 공시 비중대로 사서 다음 공시 날까지 보유 → 주간 평가액
-function follow(periods, prices, weeks) {
+function follow(periods, prices, weeks, n = 10, equal = false) {
   const nav = [];
   let v = 1;
   for (let k = 0; k < periods.length; k++) {
     const start = periods[k].filed, end = periods[k + 1]?.filed || '9999';
+    // 주가가 있는 종목 중 상위 n개 (주가가 없는 종목은 건너뛰고 다음 순위로)
     const picks = periods[k].top.filter((h) => h.ticker && prices.get(h.ticker));
-    const base = picks.map((h) => ({ h, p0: priceAt(prices.get(h.ticker), weeks, start) })).filter((x) => x.p0);
-    const tw = base.reduce((s, x) => s + x.h.value, 0);
+    const base = picks.map((h) => ({ h, p0: priceAt(prices.get(h.ticker), weeks, start) })).filter((x) => x.p0).slice(0, n)
+      .map((x) => ({ ...x, w: equal ? 1 : x.h.value }));
+    const tw = base.reduce((s, x) => s + x.w, 0);
     if (!tw) continue;
     const startV = v;
     for (const w of weeks) {
       if (w <= start || w > end) continue;
       let r = 0;
-      for (const x of base) r += (x.h.value / tw) * ((priceAt(prices.get(x.h.ticker), weeks, w) ?? x.p0) / x.p0);
+      for (const x of base) r += (x.w / tw) * ((priceAt(prices.get(x.h.ticker), weeks, w) ?? x.p0) / x.p0);
       v = startV * r;
       nav.push([w, v]);
     }
@@ -170,8 +175,11 @@ const monthly = (nav) => nav.filter((x, i) => i === nav.length - 1 || x[0].slice
 const force = process.argv.includes('--force');
 const prev = fs.existsSync(OUT) ? JSON.parse(fs.readFileSync(OUT, 'utf8')) : null;
 const all = [];
-for (const g of GURUS) { all.push({ g, fs: await filingsOf(g) }); await sleep(200); }
-const newest = all.map((x) => x.fs.at(-1)?.acc).join(',');
+for (const g of GURUS) {
+  if (g.house) { const h = await housePeriods(); all.push({ g, fs: [], house: h, newestId: h.newest }); continue; }
+  const fs = await filingsOf(g); all.push({ g, fs, newestId: fs.at(-1)?.acc }); await sleep(200);
+}
+const newest = all.map((x) => x.newestId).join(',');
 const stale = !prev || Date.now() - new Date(prev.builtAt).getTime() > 7 * 86400000;
 if (!force && prev && prev.newest === newest && !stale) {
   console.log(`GURUS_RESULT skip (새 공시 없음, ${prev.builtAt.slice(0, 10)} 계산본 유지)`);
@@ -179,6 +187,7 @@ if (!force && prev && prev.newest === newest && !stale) {
 }
 
 for (const x of all) {
+  if (x.house) { x.periods = x.house.periods.map((p) => ({ ...p, top: p.all.slice(0, TOP) })); console.log(`${x.g.name}: 신고 시점 ${x.periods.length}개`); continue; }
   x.periods = [];
   for (const f of x.fs) {
     // 자기 회사 주식(애크먼 모회사가 Pershing Square Inc. 주식을 공시)은 따라 살 종목이 아니라 뺌
@@ -190,8 +199,8 @@ for (const x of all) {
   }
   console.log(`${x.g.name}: 공시 ${x.periods.length}개`);
 }
-const figi = await mapCusips(all.flatMap((x) => x.periods.flatMap((p) => p.all.slice(0, 25).map((h) => h.cusip))));
-for (const x of all) for (const p of x.periods) for (const h of p.all) h.ticker = figi[h.cusip] || null;
+const figi = await mapCusips(all.filter((x) => !x.house).flatMap((x) => x.periods.flatMap((p) => p.all.slice(0, 25).map((h) => h.cusip))));
+for (const x of all) if (!x.house) for (const p of x.periods) for (const h of p.all) h.ticker = figi[h.cusip] || null;
 
 const tickers = [...new Set(all.flatMap((x) => x.periods.flatMap((p) => p.top.map((h) => h.ticker)).filter(Boolean)))];
 const prices = new Map();
@@ -200,7 +209,7 @@ const weeks = [...spy.keys()].sort();
 for (const t of tickers) { const s = await weekly(t); if (s) prices.set(t, s); await sleep(250); }
 console.log(`주가: ${prices.size}/${tickers.length}종목`);
 
-const gurus = all.map(({ g, periods }) => {
+const gurus = all.map(({ g, periods, house }) => {
   const last = periods.at(-1), before = periods.at(-2);
   const prevW = new Map((before?.all || []).map((h) => [h.cusip, h.value / before.total]));
   const nowSet = new Set(last.all.map((h) => h.cusip));
@@ -211,35 +220,22 @@ const gurus = all.map(({ g, periods }) => {
   });
   const sold = (before?.all || []).filter((h) => !nowSet.has(h.cusip) && h.value / before.total >= 0.01)
     .map((h) => ({ ticker: h.ticker, name: h.name, prevWeight: Math.round((h.value / before.total) * 1000) / 10 }));
-  const nav = follow(periods, prices, weeks);
-  const spyNav = nav.length ? bench(spy, weeks, periods.find((p) => p.top.length)?.filed || weeks[0]) : [];
+  // 상위 5·10·12 × 균등(e)·비중(w) 네 가지가 아니라 여섯 가지
+  const perf = {}, navs = {};
+  for (const n of NS) for (const eq of [true, false]) {
+    const k = `${n}${eq ? 'e' : 'w'}`;
+    const nav = follow(periods, prices, weeks, n, eq);
+    perf[k] = stats(nav); navs[k] = monthly(nav);
+  }
+  const spyNav = bench(spy, weeks, periods.find((p) => p.top.length)?.filed || weeks[0]);
   const top10 = last.all.slice(0, 10).reduce((s, h) => s + h.value, 0) / last.total;
+  const { house: _h, cik: _c, ...info } = g;
   return {
-    ...g, period: last.period, filed: last.filed, total: Math.round(last.total), count: last.count, top10: Math.round(top10 * 1000) / 10,
-    holdings, sold, perf: stats(nav), spy: stats(spyNav), nav: monthly(nav), spyNav: monthly(spyNav),
+    ...info, kind: g.house ? 'house' : '13f', period: last.period, filed: last.filed, total: Math.round(last.total), count: last.count, top10: Math.round(top10 * 1000) / 10,
+    holdings, sold, perf, spy: stats(spyNav), nav: navs, spyNav: monthly(spyNav),
+    ...(house ? { recent: house.recent } : {}),
   };
 });
-
-// 대가 연합: 분기마다 다섯 명 상위 10종목 비중을 똑같이 섞어서
-const combo = (() => {
-  const pts = [];
-  for (const x of all) for (const p of x.periods) pts.push({ ...p, who: x.g.key });
-  const dates = [...new Set(all.flatMap((x) => x.periods.map((p) => p.filed)))].sort();
-  const periods = dates.map((d) => {
-    const latest = all.map((x) => x.periods.filter((p) => p.filed <= d).at(-1)).filter(Boolean);
-    const m = new Map();
-    for (const p of latest) {
-      const tw = p.top.reduce((s, h) => s + h.value, 0);
-      for (const h of p.top) if (h.ticker) m.set(h.ticker, (m.get(h.ticker) || 0) + h.value / tw / latest.length);
-    }
-    return { filed: d, top: [...m].map(([ticker, value]) => ({ ticker, value })) };
-  });
-  const start = periods.findIndex((p) => all.every((x) => x.periods.some((q) => q.filed <= p.filed)));
-  const use = periods.slice(Math.max(0, start));
-  const nav = follow(use, prices, weeks);
-  const spyNav = bench(spy, weeks, use[0].filed);
-  return { perf: stats(nav), spy: stats(spyNav), nav: monthly(nav), spyNav: monthly(spyNav) };
-})();
 
 // 여러 대가가 함께 가진 종목 (최신 공시 상위 20)
 const cons = new Map();
@@ -252,6 +248,18 @@ const consensus = [...cons.values()].filter((c) => c.who.length >= 2).sort((a, b
   .map((c) => ({ ...c, weightSum: Math.round(c.weightSum * 10) / 10 }));
 const newBuys = gurus.flatMap((g) => g.holdings.filter((h) => h.change === 'new' && h.weight >= 1).map((h) => ({ who: g.key, ticker: h.ticker, name: h.name, weight: h.weight }))).sort((a, b) => b.weight - a.weight);
 
-const out = { format: 'ff-gurus', v: 1, builtAt: new Date().toISOString(), newest, top: TOP, gurus, combo, consensus, newBuys };
+const out = { format: 'ff-gurus', v: 2, builtAt: new Date().toISOString(), newest, ns: NS, gurus, consensus, newBuys };
 fs.writeFileSync(OUT, JSON.stringify(out) + '\n');
-console.log(`GURUS_RESULT built gurus=${gurus.length} latest=${gurus.map((g) => g.period).sort().at(-1)} combo5y=${combo.perf?.y5} spy5y=${combo.spy?.y5}`);
+
+// 새 공시가 들어온 대가가 있으면 휴대폰 알림 (NTFY_TOPIC이 있을 때만, 지난 계산본과 비교)
+const topic = process.env.NTFY_TOPIC;
+if (topic && prev?.gurus) {
+  const was = Object.fromEntries(prev.gurus.map((g) => [g.key, g.filed]));
+  const fresh = gurus.filter((g) => was[g.key] && g.filed > was[g.key]);
+  if (fresh.length) {
+    const what = (g) => (g.kind === 'house' ? `${g.name} 거래 신고` : `${g.name} ${g.period.slice(0, 4)}년 ${Math.ceil(Number(g.period.slice(5, 7)) / 3)}분기 13F`);
+    const body = fresh.map((g) => `${what(g)}: ${g.holdings.slice(0, 3).map((h) => `${h.ticker || h.name} ${h.weight}%`).join(', ')}`).join('\n');
+    try { await fetch('https://ntfy.sh/', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ topic, title: `투자 대가 새 공시 ${fresh.length}건`, message: body, priority: 3 }) }); console.log('ntfy 보냄'); } catch (e) { console.log(`ntfy 실패: ${e.message}`); }
+  }
+}
+console.log(`GURUS_RESULT built gurus=${gurus.length} latest=${gurus.map((g) => g.period).sort().at(-1)} ${gurus.map((g) => `${g.key}5y=${g.perf['10w']?.y5}`).join(' ')} spy5y=${gurus[0].spy?.y5}`);
