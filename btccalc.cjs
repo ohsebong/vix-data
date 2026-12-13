@@ -149,9 +149,9 @@ function buildBtc(px, fng, live, source) {
   const m200w = ma(px, n - 1, 1400), m200d = ma(px, n - 1, 200);
   const fNow = fng.length ? fng[fng.length - 1] : null;
   const krw = live && live.krw, fx = live && live.usdkrw;
-  // 주간 차트(2012~): 가격·200주 이동평균
+  // 주간 차트(가격이 생긴 2010년부터): 가격·200주 이동평균
   const chart = [];
-  for (let i = 0; i < n; i += 7) if (px[i][0] >= '2012-01-01') { const m = ma(px, i, 1400); chart.push([px[i][0], r2(px[i][1]), m ? r2(m) : null]); }
+  for (let i = 0; i < n; i += 7) { const m = ma(px, i, 1400); chart.push([px[i][0], r2(px[i][1]), m ? r2(m) : null]); }
   if (chart[chart.length - 1][0] !== date) chart.push([date, r2(price), m200w ? r2(m200w) : null]);
   return {
     format: 'ff-btc', v: 1, source: source || 'blockchain.com · alternative.me', builtAt: new Date().toISOString(), asOf: date,
