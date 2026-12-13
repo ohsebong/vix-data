@@ -64,7 +64,7 @@ function parseInfoTable(xml, dollars) {
     const t = (tag) => (m[1].match(new RegExp(`<(?:\\w+:)?${tag}>([^<]*)<`)) || [])[1]?.trim() || '';
     if (t('putCall')) continue; // 옵션은 뺌
     const v = Number(t('value')) * (dollars ? 1 : 1000);
-    if (v > 0) rows.push({ cusip: t('cusip').toUpperCase(), name: t('nameOfIssuer'), cls: t('titleOfClass'), value: v });
+    if (v > 0) rows.push({ cusip: t('cusip').toUpperCase(), name: t('nameOfIssuer').replace(/&amp;/g, '&').replace(/&apos;|&#39;/g, "'").replace(/&quot;/g, '"'), cls: t('titleOfClass'), value: v });
   }
   const by = new Map();
   for (const r of rows) { const o = by.get(r.cusip); if (o) o.value += r.value; else by.set(r.cusip, { ...r }); }
