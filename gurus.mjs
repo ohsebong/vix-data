@@ -16,6 +16,8 @@ const GURUS = [
   { key: 'ackman', cik: [1336528, 2026053], name: '빌 애크먼', firm: 'Pershing Square', style: '소수 우량주에 집중 + 경영 개선 요구 (행동주의)' },
   { key: 'tepper', cik: 1656456, name: '데이비드 테퍼', firm: 'Appaloosa', style: '위기 때 과감히 사는 역발상 (역발상·매크로)' },
   { key: 'druck', cik: 1536411, name: '드러켄밀러', firm: 'Duquesne Family Office', style: '금리·유동성 흐름 따라 주도주로 갈아탐 (매크로)' },
+  { key: 'smith', cik: 1569205, name: '테리 스미스', firm: 'Fundsmith', style: '좋은 회사를 사서 아무것도 안 하기 (우량·장기)' },
+  { key: 'akre', cik: 1112520, name: '척 애크리', firm: 'Akre Capital', style: '복리로 크는 기업을 10년 넘게 보유 (복리·집중)' },
   // 13F 대신 하원 신고서: 연간 재산 신고(12월 말 보유, 금액 범위) + 주식 거래 신고(거래 뒤 45일 안) → 신고가 나올 때마다 보유 추정
   { key: 'pelosi', house: true, name: '낸시 펠로시', firm: '미 하원의원 · 남편 폴 펠로시 계좌', style: '빅테크 중심, 콜옵션으로 크게 베팅 (성장·집중)' },
 ];
@@ -118,10 +120,14 @@ async function weekly(ticker) {
 }
 
 /** 날짜 d에 가장 가까운(그 전) 주가 */
+// 주가 찾기: 종목마다 주간 날짜에 맞춰 앞 값으로 채운 배열을 한 번 만들어 두고 이분 탐색 (조합 120가지라 빨라야 함)
+const filled = new WeakMap();
 function priceAt(series, dates, d) {
-  let p = null;
-  for (const x of dates) { if (x > d) break; const v = series.get(x); if (v) p = v; }
-  return p;
+  let arr = filled.get(series);
+  if (!arr) { arr = []; let p = null; for (const x of dates) { const v = series.get(x); if (v) p = v; arr.push(p); } filled.set(series, arr); }
+  let lo = 0, hi = dates.length - 1, at = -1;
+  while (lo <= hi) { const m = (lo + hi) >> 1; if (dates[m] <= d) { at = m; lo = m + 1; } else hi = m - 1; }
+  return at < 0 ? null : arr[at];
 }
 
 // ---------- 4. 따라 하기 계산 ----------
@@ -257,7 +263,7 @@ const consensus = [...cons.values()].filter((c) => c.who.length >= 2).sort((a, b
   .map((c) => ({ ...c, weightSum: Math.round(c.weightSum * 10) / 10 }));
 
 // 대가 믹스: 대가를 2명 이상 골라, 누가 새 공시를 낼 때마다 그 시점 고른 대가들의 최신 공시 상위 20종목을 모아
-// (함께 가진 사람 수 → 실제 투자 비중 합) 순으로 상위 n개를 사서 다음 공시 때 갈아탐. 26가지 조합 모두 미리 계산
+// (함께 가진 사람 수 → 실제 투자 비중 합) 순으로 상위 n개를 사서 다음 공시 때 갈아탐. 2명 이상 조합 모두 미리 계산
 const poolAt = (xs, date) => {
   const m = new Map();
   for (const x of xs) {
@@ -283,7 +289,7 @@ for (let mask = 1; mask < 1 << all.length; mask++) {
     mx.perf[k] = stats(nav); mx.nav[k] = monthly(nav);
   }
   const sn = bench(spy, weeks, begin);
-  mx.spy = stats(sn); mx.spyNav = monthly(sn);
+  mx.spy = stats(sn); // S&P500 그래프는 앱이 대가들의 spyNav를 같이 씀 (용량 절약)
   mixes[xs.map((x) => x.g.key).join('+')] = mx;
 }
 
