@@ -22,7 +22,6 @@ const lines = [];
 if (vix?.now) { const b = vix.bands.find((x) => x.key === vix.now.band); lines.push(`VIX ${vix.now.vix} (${b?.label ?? vix.now.band}) · S&P500 고점 대비 ${sg(vix.now.drawdown)}`); }
 const k = q?.idx?.KOSPI;
 if (k) lines.push(`코스피 ${k.close.toLocaleString()} · 200일선 대비 ${sg(k.x200)} · 1년 ${sg(k.m12)}`);
-if (q?.aa) for (const s of q.aa.strategies) lines.push(`${s.label}: ${s.signalName}`);
 if (btc?.now) lines.push(`비트코인 $${Math.round(btc.now.price).toLocaleString()} · ${btc.phases[btc.now.phase].label} · 공포탐욕 ${btc.now.fng ?? '–'}`);
 if (fx) lines.push(`환율 ${fx.now.toLocaleString()}원 · 10년 중 하위 ${fx.pct10}% (${fx.bands.find((b) => b.key === fx.band).label})`);
 
